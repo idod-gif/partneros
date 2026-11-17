@@ -1456,7 +1456,7 @@ body.ov-dragging .ovb-h{cursor:grabbing}
 .gl-bd canvas{transition:opacity .4s}
 .gl-out{opacity:0!important}
 .gl-bd.hot canvas{opacity:calc(var(--gl-bd-o,.4)*1.33)}
-.gl-bd-tip{position:absolute;z-index:3;pointer-events:none;background:var(--popover,var(--card));color:var(--popover-foreground,var(--foreground));border:1px solid var(--border);border-radius:10px;padding:7px 10px;font-size:12px;line-height:16px;display:flex;flex-direction:column;gap:2px;white-space:nowrap;box-shadow:0 6px 20px rgba(0,0,0,.12)}
+.gl-bd-tip{position:absolute;z-index:3;box-sizing:border-box;pointer-events:none;background:var(--popover,var(--card));color:var(--popover-foreground,var(--foreground));border:1px solid var(--border);border-radius:10px;padding:7px 10px;font-size:12px;line-height:16px;display:flex;flex-direction:column;gap:2px;white-space:nowrap;box-shadow:0 6px 20px rgba(0,0,0,.12)}
 .gl-bd-tip[hidden]{display:none}
 .gl-bd-tip b{font-weight:500}
 .gl-bd-tip span{color:var(--muted-foreground)}
@@ -2153,7 +2153,7 @@ const glXf=(M,p)=>[M[0][0]*p[0]+M[0][1]*p[1]+M[0][2]*p[2],M[1][0]*p[0]+M[1][1]*p
 const glLonAt=t=>GL_MID-GL_ROCK*Math.cos(GL_TAU*t/GL_PERIOD);
 const glC01=x=>x<0?0:x>1?1:x,glSeg=(t,a,b)=>glC01((t-a)/(b-a)),glEo=x=>1-Math.pow(1-x,3),glEio=x=>x<.5?4*x*x*x:1-Math.pow(-2*x+2,3)/2;
 const glEob=(x,s)=>{s=s||1.7;x=x-1;return x*x*((s+1)*x+s)+1;};
-const GL_KS=24,GL_BIRTH=.0145;
+const GL_KS=24,GL_BIRTH=.026,GL_BMOVE=.12;
 function glArc(a,b,fire,land){const w=glAng(a,b),sw=Math.sin(w)||1e-6,lift=.02+.13*glC01(w/(45*GL_D2R)),pts=[];
   for(let s=0;s<=GL_KS;s++){const u=s/GL_KS,fa=Math.sin((1-u)*w)/sw,fb=Math.sin(u*w)/sw,l=1+lift*Math.sin(Math.PI*u);pts.push([(a[0]*fa+b[0]*fb)*l,(a[1]*fa+b[1]*fb)*l,(a[2]*fa+b[2]*fb)*l]);}
   return{pts,fire,land};}
@@ -2204,7 +2204,8 @@ function glModel(){
     h.stores.forEach((si,j)=>{const a=j*2.39996+a0,rad=(.95+.42*Math.sqrt(j+.5))*GL_D2R,ca=Math.cos(a)*rad,sa=Math.sin(a)*rad;
       const v=[h.p[0]+tb[0][0]*ca+tb[1][0]*sa,h.p[1]+tb[0][1]*ca+tb[1][1]*sa,h.p[2]+tb[0][2]*ca+tb[1][2]*sa],l=Math.hypot(v[0],v[1],v[2]);
       const st=S[si];st.p=[v[0]/l,v[1]/l,v[2]/l];st.born=h.land+.25+Math.min(.8,j*.03);st.rank=glHash(h.id+":"+j,19);});});
-  /* build 23: births are spread so that no single frame adds more than two dots (at the backdrop's 1.73x intro speed), each fading in */
+  /* build 23/26: births are spread (at most one new dot a frame at the backdrop's 1.73x intro speed) and each dot travels out from its hub
+     and fades in over 0.12 s of intro time, so no frame changes more than a handful of dots */
   {let prev=-1;S.filter(s=>s.p).sort((a,b)=>a.born-b.born).forEach(s=>{s.born=Math.max(s.born,prev+GL_BIRTH);prev=s.born;});}
   /* the three numbers and the concentration line, the same rules as the Overview tiles (ovCompute, all time, all partners) */
   const V=ovCompute("alltime","all");
@@ -2322,7 +2323,7 @@ function glDraw(m,t,idleT){
     else if(s===1){ctx.globalAlpha=.9*a;ctx.lineWidth=faint?1:1.2;ctx.strokeStyle=`rgb(${th.ink})`;ctx.beginPath();ctx.arc(x,y,2.3*hsc,0,GL_TAU);ctx.stroke();}
     else{ctx.globalAlpha=a;ctx.fillStyle=th.store;ctx.beginPath();ctx.arc(x,y,1.9*hsc,0,GL_TAU);ctx.fill();}};
   M0.S.forEach((st,si)=>{if(!st.p)return;const isHi=hi&&hi.has(si);if(mini&&!isHi&&!(m.hiHub&&m.hiHub.has(st.hub)))return;
-    const f=mini?1:glEo(glSeg(t,st.born,st.born+.25));if(f<=0)return;if(!st.pay&&!st.act&&st.rank>budget&&!isHi)return;
+    const f=mini?1:glEo(glSeg(t,st.born,st.born+GL_BMOVE));if(f<=0)return;if(!st.pay&&!st.act&&st.rank>budget&&!isHi)return;
     const q=proj(st.p);if(!q[2])return;const hq=proj(st.hub.p),x=hq[0]+(q[0]-hq[0])*f,y=hq[1]+(q[1]-hq[1])*f;
     if(mini){const lit=isHi?glEo(glSeg(t,m.hiT0,m.hiT0+1)):st.pay?1:0,ds=isHi?1.6:1;
       if(lit>0){ctx.globalAlpha=(th.dark?.3:.55)*lit;ctx.fillStyle=th.glow+"1)";ctx.beginPath();ctx.arc(x,y,isHi?7:6*hsc,0,GL_TAU);ctx.fill();}
@@ -2358,8 +2359,8 @@ function glDraw(m,t,idleT){
     const MS=.55*2*HR/42.59;ctx.save();ctx.translate(x,y);ctx.scale(MS,MS);ctx.translate(-42.59/2,-34.224/2);ctx.fillStyle=th.mark;ctx.fill(GLmark,"evenodd");ctx.restore();}
   ctx.globalAlpha=1;
   /* backdrop keep-out: the globe is erased, with a soft edge, behind the header's text and controls, so it never lowers their contrast */
-  if(m.keep){if(!m.keepR)glKeepCalc(m);const core=[];ctx.save();ctx.globalCompositeOperation="destination-out";ctx.shadowColor="#000";ctx.shadowBlur=18;ctx.shadowOffsetX=1e4;ctx.fillStyle="#000";
-    m.keepR.forEach(([x,y,w,h])=>{if(x>W||y>H||x+w<0||y+h<0)return;ctx.fillRect(x-1e4,y,w,h);core.push([x+4,y+3,w-8,h-6]);});
+  if(m.keep){if(!m.keepR)glKeepCalc(m);const core=[];ctx.save();ctx.globalCompositeOperation="destination-out";ctx.shadowColor="#000";ctx.shadowBlur=26;ctx.shadowOffsetX=1e4;ctx.fillStyle="#000";
+    m.keepR.forEach(([x,y,w,h])=>{if(x>W||y>H||x+w<0||y+h<0)return;ctx.fillRect(x-1e4,y,w,h);core.push([x+8,y+6,w-16,h-12]);});
     ctx.shadowColor="transparent";core.forEach(r=>ctx.fillRect(r[0],r[1],r[2],r[3]));ctx.restore();}
 }
 /* how far a paying store has lit up in the intro (build 25: the shared ramp; build 26 staggers it) */
@@ -2498,6 +2499,18 @@ function glBdPlace(m){
     vars:{"--gl-fa":box.style.getPropertyValue("--gl-fa"),"--gl-fb":box.style.getPropertyValue("--gl-fb"),"--gl-la":box.style.getPropertyValue("--gl-la"),"--gl-lb":box.style.getPropertyValue("--gl-lb")},
     mk:mk?{top:mk.style.top,left:mk.style.left}:{},tip:tp?{right:tp.style.right,top:tp.style.top}:{}};}
 }
+/* build 26: the mark's tooltip sits below the mark in the clear area between the last week tile and the content's right edge (so it never
+   covers a tile, the chips or Customize); it keeps one line when that fits and wraps to two otherwise */
+function glTipPlace(tip){
+  const mi=document.querySelector(".main-in"),mk=$("gl-bd-mark");if(!mi||!mk)return;const mr=mi.getBoundingClientRect(),kr=mk.getBoundingClientRect(),miW=mi.offsetWidth;
+  const ns=[...document.querySelectorAll("#p-overview .hero-ns .hero-n")].filter(e=>e.getClientRects().length).pop(),left0=ns?glOff(ns,mi).r+12:miW*.5,avail=Math.max(160,miW-left0);
+  const one=tip.offsetWidth,two=Math.ceil(one/2)+40,top0=kr.bottom-mr.top+4;let left=left0,top=top0;
+  if(one>avail){
+    if(two<=avail){tip.style.whiteSpace="normal";tip.style.maxWidth=avail+"px";}
+    /* too narrow beside the tiles for two lines: below the tile row, where it can be wider */
+    else{const nb=ns?glOff(ns,mi).b+8:top0;top=Math.max(top0,nb);left=0;tip.style.whiteSpace=one<=miW?"nowrap":"normal";tip.style.maxWidth=Math.min(one,miW)+"px";}}
+  const w=tip.offsetWidth,cx=kr.left+kr.width/2-mr.left;
+  tip.style.right="auto";tip.style.left=Math.round(Math.max(left,Math.min(cx-w/2,miW-w)))+"px";tip.style.top=Math.round(top)+"px";}
 /* show and hide with a 200 ms fade (none under reduced motion); the ambient shapes stay out of the header band while it shows */
 function glBdFade(on,after){
   const els=[$("gl-bd"),$("gl-bd-mark")].filter(Boolean);clearTimeout(GL.bdFT);
@@ -2506,9 +2519,12 @@ function glBdFade(on,after){
   glAmb();
 }
 const glAmb=()=>document.body.classList.toggle("gl-bd-on",!!(GL.hero&&GL.hero.on&&GL.hero.seen&&!$("gl-bd").classList.contains("gl-out")&&!$("gl-bd").hidden));
-function glBdWant(){return VP.p!=="finance"&&glBdOn()&&document.documentElement.clientWidth>=GL_BDMIN&&!!glModel();}
+function glBdWant(){return VP.p!=="finance"&&glBdOn()&&document.documentElement.clientWidth>=GL_BDMIN&&!!(ST.dash&&(ST.dash.stores||[]).length||(ST.docs||[]).length);}
 function renderGlobe(fade){
   const el=$("gl-bd"),mk=$("gl-bd-mark");if(!el)return;
+  /* build 26: the land data and the model are built in idle time, one per task, before the first draw, so the intro's first frames are even */
+  if(!GL.ready2&&glBdWant()){if(!GL.prep){GL.prep=true;const idle=window.requestIdleCallback?(f=>requestIdleCallback(f,{timeout:300})):(f=>setTimeout(f,16));
+      idle(()=>{glEarth();idle(()=>{glModel();GL.ready2=true;requestAnimationFrame(()=>renderGlobe(fade));});});}return;}
   if(GL.hero&&GL.hero.on&&glBdWant()){glBdPlace(GL.hero);if(GL.bdClear){glSize(GL.hero);glRedraw(GL.hero);return;}}
   const want=glBdWant();let pre={};if(want){el.hidden=false;glBdPlace(pre);}
   if(!want||!GL.bdClear){if(GL.hero){const old=GL.hero;GL.bdEl=old.el;GL.hero=null;glBdHot(false);if(fade)glBdFade(false,()=>glUnmount(old));else{glUnmount(old);el.hidden=true;if(mk)mk.hidden=true;glAmb();}}else{el.hidden=true;if(mk)mk.hidden=true;}return;}
@@ -2530,7 +2546,7 @@ window.addEventListener("resize",()=>{const want=glBdWant();if(!!GL.hero!==want)
 function glBdHot(on){
   const m=GL.hero,box=$("gl-bd"),tip=$("gl-bd-tip");if(!box)return;
   box.classList.toggle("hot",!!on&&!!m);
-  if(tip){if(on&&m){const M0=GL.model;tip.innerHTML=`<b>${fmtN(M0.partners)} partners · ${fmtN(M0.referred)} referred stores · ${fmtN(M0.paying)} have paid · ${fmtN(M0.active)} active</b><span>Click to open the network${M0.actSrc==='snapshot'?' · Active: Stripe only':''}</span>`;tip.hidden=false;}else tip.hidden=true;}
+  if(tip){if(on&&m){const M0=GL.model;tip.style.whiteSpace="nowrap";tip.style.maxWidth="none";tip.innerHTML=`<b>${fmtN(M0.partners)} partners · ${fmtN(M0.referred)} referred stores · ${fmtN(M0.paying)} have paid · ${fmtN(M0.active)} active</b><span>Click to open the network${M0.actSrc==='snapshot'?' · Active: Stripe only':''}</span>`;tip.hidden=false;glTipPlace(tip);}else tip.hidden=true;}
   if(!m)return;clearTimeout(m.wt);
   if(on&&!m.still&&!glRM()){const go=()=>{if(!m.on)return;m.wave={t0:m.el};glKick(m);m.wt=setTimeout(go,3600);};if(!m.hot)go();m.hot=true;}
   else{m.hot=false;if(m.wave&&m.wave.end==null){m.wave.end=m.el;glKick(m);}}
@@ -2590,14 +2606,14 @@ function glTakeover(){
   el.innerHTML=`<div class="gl-box gl-take-box" id="gl-take-box"><canvas id="gl-take-cv"></canvas></div>`;
   el.querySelector(".gl-take-box").insertAdjacentHTML("beforeend",glMarkHTML("gl-take-mk","gl-mk-big"));
   document.body.appendChild(el);GLK.el=el;
-  /* only one globe at a time: the Dashboard backdrop fades out (200 ms) before the takeover fades in, and back in after it */
-  const bd=GL.hero&&!$("gl-bd").hidden;GLK.bd=bd;if(bd)glBdFade(false);
-  GLK.timers=[setTimeout(()=>{if(GLK.el!==el)return;const speed=GL_INTRO/3;GLK.m=glMount($("gl-take-cv"),$("gl-take-box"),{cxF:.5,speed,min:240,markEl:$("gl-take-mk")});
-    requestAnimationFrame(()=>{if(GLK.el)GLK.el.classList.add("on");});GLK.timers.push(setTimeout(()=>glTakeEnd(false),3000+1800));},bd?220:0)];
+  /* build 26: a cross-fade. The takeover's opaque layer fades in over the Dashboard backdrop (which holds still underneath), and out
+     again to reveal it, so the two always sum to one globe: no empty header, no double globe */
+  const speed=GL_INTRO/3;GLK.m=glMount($("gl-take-cv"),$("gl-take-box"),{cxF:.5,speed,min:240,markEl:$("gl-take-mk")});
+  requestAnimationFrame(()=>{if(GLK.el)GLK.el.classList.add("on");});GLK.timers=[setTimeout(()=>glTakeEnd(false),3000+1800)];
 }
 function glTakeEnd(now){
   if(!GLK.el)return;GLK.timers.forEach(clearTimeout);GLK.timers=[];const el=GLK.el;GLK.el=null;
-  const fin=()=>{glUnmount(GLK.m);GLK.m=null;el.remove();setTimeout(()=>glKick(GL.hero),0);if(GLK.bd&&GL.hero){glBdFade(true);GLK.bd=false;}try{window.scrollTo(0,GLK.sy);const mn=$("main");if(mn)mn.scrollTop=GLK.ms;const inv=GLK.inv;if(inv&&inv.focus&&document.contains(inv))inv.focus({preventScroll:true});}catch(e){}GLK.inv=null;};
+  const fin=()=>{glUnmount(GLK.m);GLK.m=null;el.remove();setTimeout(()=>glKick(GL.hero),0);try{window.scrollTo(0,GLK.sy);const mn=$("main");if(mn)mn.scrollTop=GLK.ms;const inv=GLK.inv;if(inv&&inv.focus&&document.contains(inv))inv.focus({preventScroll:true});}catch(e){}GLK.inv=null;};
   if(now){fin();return;}el.classList.remove("on");setTimeout(fin,450);
 }
 ["keydown","pointerdown","wheel","touchstart"].forEach(ev=>window.addEventListener(ev,e=>{if(!GLK.el)return;e.preventDefault();e.stopImmediatePropagation();glTakeEnd(false);},{capture:true,passive:false}));
