@@ -1478,6 +1478,7 @@ body.gl-bd-on .stage-bg .amb{-webkit-mask-image:linear-gradient(to bottom,transp
 .gl-n:focus-visible{outline:2px solid var(--ring,var(--primary));outline-offset:2px}
 .gl-v{font-size:40px;line-height:44px;font-weight:600;letter-spacing:-.4px;color:var(--foreground)}
 .gl-l{font-size:13px;line-height:18px;color:var(--muted-foreground)}
+.gl-d{font-size:11.5px;line-height:15px;color:var(--muted-foreground);opacity:.85}
 .gl-sub{font-size:13px;line-height:19px;color:var(--muted-foreground);max-width:36ch}
 .gl-box{position:relative;height:440px;min-height:300px}
 .gl-box canvas{display:block;position:absolute;inset:0}
@@ -2183,7 +2184,7 @@ function glModel(){
     if(!h)h=add("x:"+(s.partner||"unknown"),s.partner||"Unknown partner");
     const v=storeLifetime(s,shopOn?"total":"stripe");h.stores.push(S.length);h.rev+=v;if(v>0)h.pay++;
     const key=s.lead_id!=null&&s.lead_id!==""?"l:"+s.lead_id:"n:"+(s.partner||"")+"|"+(s.name||s.store||s.domain||S.length);
-    S.push({hub:h,v,pay:v>0,ps:s.paying_since?String(s.paying_since).slice(0,10):"",key});});
+    S.push({hub:h,v,pay:v>0,ps:s.paying_since?String(s.paying_since).slice(0,10):"",key,src:s});});
   const extra=P.length-docs.length,totRev=P.reduce((a,h)=>a+Math.max(0,h.rev),0)||1;
   /* placement: partners in id order, each takes the free land candidate its id hashes to (stable between visits) */
   const C=E.CAND,taken=new Uint8Array(C.length);
@@ -2210,8 +2211,42 @@ function glModel(){
   const top=P.map(h=>h.rev).sort((a,b)=>b-a),top10=top.slice(0,10).reduce((a,v)=>a+Math.max(0,v),0);
   const top5=new Set(P.slice().sort((a,b)=>b.rev-a.rev).slice(0,5));
   GL.model={_k:key,top5,P,S,order,maxDepth,extra,partners:V.registry,referred:V.referred,paying:V.paying,top10:top10/totRev,asof:D.generated||"",shopOn};
+  glActiveApply(GL.model);
   return GL.model;
 }
+/* ---- build 25: active customers. A referred store is active if it collected revenue above zero in at least one of the three most
+   recent full calendar months before the source's as-of date (a month counts as full when the as-of date is its last day). Source: the
+   Finance ledger series (both rails, paid month) for the stores it matches, the snapshot's monthly series for the rest, as the Revenue
+   explorer does; the snapshot alone (Stripe rail, invoice month) until the ledger is loaded. */
+function glActiveCount(M0,X){
+  const D=ST.dash||{};let asof=X?String((X.src&&X.src.asof)||(FINL&&FINL.generated)||D.generated||""):String(D.generated||"");asof=asof.slice(0,10);
+  if(!/^\d{4}-\d{2}-\d{2}$/.test(asof))asof=new Date().toISOString().slice(0,10);
+  const y=+asof.slice(0,4),mo=+asof.slice(5,7),dd=+asof.slice(8,10),ld=new Date(y,mo,0).getDate();
+  const back=k=>{let yy=y,mm=mo-k;while(mm<1){mm+=12;yy--;}return`${yy}-${String(mm).padStart(2,"0")}`;};
+  const full=dd>=ld?[back(2),back(1),back(0)]:[back(3),back(2),back(1)],partial=dd>=ld?null:back(0);
+  let n=0,nP=0,led=0,actNotPaid=0;const act=[];
+  M0.S.forEach((st,i)=>{const s=st.src||{},lm=X?flOf(X,s):null;if(lm)led++;
+    const paid=m=>{if(lm){const x=lm._c[m];return x?(+x[1]||0)+(+x[2]||0)+(+x[3]||0)+(+x[4]||0):0;}return +((s.by_month||{})[m])||0;};
+    const a=full.some(m=>paid(m)>0),ap=a||(!!partial&&paid(partial)>0);act[i]=a;if(a){n++;if(!st.pay)actNotPaid++;}if(ap)nP++;});
+  return{src:X?"ledger":"snapshot",asof,months:full,partial,active:n,activeWithPartial:nP,ledgerMatched:led,actNotPaid,act};
+}
+function glActiveApply(M0){
+  const X=FINL_ST==="ready"?flIndex():null,R=glActiveCount(M0,X||null);
+  M0.S.forEach((st,i)=>{const s=R.act[i]?2:st.pay?1:0;st.state0=st.state==null?s:st.state;st.state=s;st.act=R.act[i];});
+  M0.P.forEach(h=>{h.act=h.stores.filter(i=>M0.S[i].act).length;});
+  Object.assign(M0,{active:R.active,activeP:R.activeWithPartial,actSrc:R.src,actAsof:R.asof,actMonths:R.months});
+  return R;
+}
+/* the ledger arrives after the first paint: recount once, and let changed dots cross-fade over 0.6 s */
+function glActiveRefresh(){
+  const M0=GL.model;if(!M0)return;const was=M0.actSrc;glActiveApply(M0);if(was===M0.actSrc&&!M0.S.some(s=>s.state0!==s.state))return;
+  GL.mounts.forEach(m=>{m.actT0=m.el;glKick(m);glRedraw(m);});
+  const cv=$("gl-full-cv");if(cv)cv.setAttribute("aria-label",glAlt(M0));const ns=document.querySelector("#gl-full .gl-ns");if(ns){ns.outerHTML=glNums(M0);glNumsBind($("gl-full"));}
+}
+const glActSrcTxt=M0=>M0.actSrc==="ledger"?`Finance ledger, as of ${dShort(M0.actAsof)}`:`Stripe only, as of ${dShort(M0.actAsof)}`;
+/* the Revenue explorer, set to the three months the active count uses */
+function glOpenActive(){const M0=GL.model;setSection("dashboard",true);if(!M0||!M0.actMonths||VP.p==="finance")return;
+  setTimeout(()=>{try{rvExpOpen("bars");RVS.from=M0.actMonths[0];RVS.to=M0.actMonths[2];rvRender();}catch(e){}},60);}
 /* ---- theme */
 function glTheme(){const at=document.documentElement.getAttribute("data-theme"),dark=at?at==="dark":!!(window.matchMedia&&matchMedia("(prefers-color-scheme: dark)").matches);
   const ink=rvRGB("var(--primary)").map(Math.round).join(","),faint=dark?"78,86,150":"212,217,255",land=dark?"96,106,190":"160,170,255";
@@ -2273,20 +2308,30 @@ function glDraw(m,t,idleT){
     M0.order.forEach((h,k)=>{if(t<h.land&&!mini)return;const q=proj(h.p);if(!q[2]||faint&&(q[0]<-20||q[0]>W+20||q[1]<-20||q[1]>H+20))return;const pop=mini?1:glEob(glSeg(t,h.land,h.land+.3),1.7),r=mini?Math.max(.9,8*Math.sqrt(h.share)):faint?(1.5+6*Math.sqrt(h.share))*pop:Math.max(0,(2.2*sc+34*Math.sqrt(h.share)*hsc)*pop);
       if(faint&&M0.top5.has(h)){ctx.globalAlpha=.22;ctx.fillStyle=`rgb(${th.ink})`;ctx.beginPath();ctx.arc(q[0],q[1],r*2.6+2,0,GL_TAU);ctx.fill();}
       if(h.share>0&&!mini&&!faint){ctx.globalAlpha=th.ga;ctx.fillStyle=th.glow+"1)";ctx.beginPath();ctx.arc(q[0],q[1],r*2.1+3,0,GL_TAU);ctx.fill();}
-      ctx.globalAlpha=mini&&!(m.hiHub&&m.hiHub.has(h))?.55:1;ctx.fillStyle=`rgb(${th.ink})`;ctx.beginPath();ctx.arc(q[0],q[1],Math.max(mini?.9:1.6,r),0,GL_TAU);ctx.fill();
+      ctx.globalAlpha=mini?(m.hiHub&&m.hiHub.has(h)?1:.55):.45+.55*Math.min(1,(h.act||0)/2);ctx.fillStyle=`rgb(${th.ink})`;ctx.beginPath();ctx.arc(q[0],q[1],Math.max(mini?.9:1.6,r),0,GL_TAU);ctx.fill();
       if(m.hover===k){ctx.globalAlpha=1;ctx.lineWidth=2;ctx.strokeStyle=`rgb(${th.ink})`;ctx.beginPath();ctx.arc(q[0],q[1],Math.max(1.6,r)+5,0,GL_TAU);ctx.stroke();}
       m.hubXY.push([q[0],q[1],Math.max(6,r+4),k]);});};
   if(mini)hubs();
   /* stores: slate dots by their hub; those with revenue light in the accent with a soft halo. The dot budget thins the unlit ones first.
      A highlighted store (the toast's new paying store) stays unlit until hiT0, then lights over a second with one ring; no repeats. */
-  const pay=glEo(glSeg(t,m.intro-1.2,m.intro)),budget=m.budget,hi=m.hiSet;
+  const pay=glEo(glSeg(t,m.intro-1.2,m.intro)),budget=m.budget,hi=m.hiSet,ak=m.actT0!=null?glC01((idleT-m.actT0)/.6):1;
+  /* build 25: three states, told apart by size and shape as well as colour: never paid (small slate dot), paid before but not in the last
+     three months (a ring), active (a filled accent dot, with a soft halo on the larger globes) */
+  const dot=(x,y,s,a)=>{if(a<=0)return;if(s===2){if(!faint){ctx.globalAlpha=(th.dark?.3:.55)*a;ctx.fillStyle=th.glow+"1)";ctx.beginPath();ctx.arc(x,y,6*hsc,0,GL_TAU);ctx.fill();}
+      ctx.globalAlpha=a;ctx.fillStyle=`rgb(${th.ink})`;ctx.beginPath();ctx.arc(x,y,2.6*hsc,0,GL_TAU);ctx.fill();}
+    else if(s===1){ctx.globalAlpha=.9*a;ctx.lineWidth=faint?1:1.2;ctx.strokeStyle=`rgb(${th.ink})`;ctx.beginPath();ctx.arc(x,y,2.3*hsc,0,GL_TAU);ctx.stroke();}
+    else{ctx.globalAlpha=a;ctx.fillStyle=th.store;ctx.beginPath();ctx.arc(x,y,1.9*hsc,0,GL_TAU);ctx.fill();}};
   M0.S.forEach((st,si)=>{if(!st.p)return;const isHi=hi&&hi.has(si);if(mini&&!isHi&&!(m.hiHub&&m.hiHub.has(st.hub)))return;
-    const f=mini?1:glEo(glSeg(t,st.born,st.born+.25));if(f<=0)return;if(!st.pay&&st.rank>budget&&!isHi)return;
+    const f=mini?1:glEo(glSeg(t,st.born,st.born+.25));if(f<=0)return;if(!st.pay&&!st.act&&st.rank>budget&&!isHi)return;
     const q=proj(st.p);if(!q[2])return;const hq=proj(st.hub.p),x=hq[0]+(q[0]-hq[0])*f,y=hq[1]+(q[1]-hq[1])*f;
-    const lit=isHi?glEo(glSeg(t,m.hiT0,m.hiT0+1)):st.pay?(mini?1:pay):0,ds=mini?(isHi?1.6:1):1;
-    if(lit>0&&!faint){ctx.globalAlpha=(th.dark?.3:.55)*lit*f;ctx.fillStyle=th.glow+"1)";ctx.beginPath();ctx.arc(x,y,(isHi&&mini?7:6*hsc),0,GL_TAU);ctx.fill();}
-    ctx.globalAlpha=f;ctx.fillStyle=lit>.5?`rgb(${th.ink})`:th.store;ctx.beginPath();ctx.arc(x,y,(1.9+.7*lit)*hsc*ds,0,GL_TAU);ctx.fill();
-    if(isHi&&t>m.hiT0&&t<m.hiT0+1.2){const ph=glSeg(t,m.hiT0,m.hiT0+1.2);ctx.lineWidth=1.5;ctx.strokeStyle=`rgba(${th.ink},${.7*(1-ph)})`;ctx.beginPath();ctx.arc(x,y,3+14*glEo(ph),0,GL_TAU);ctx.stroke();}});
+    if(mini){const lit=isHi?glEo(glSeg(t,m.hiT0,m.hiT0+1)):st.pay?1:0,ds=isHi?1.6:1;
+      if(lit>0){ctx.globalAlpha=(th.dark?.3:.55)*lit;ctx.fillStyle=th.glow+"1)";ctx.beginPath();ctx.arc(x,y,isHi?7:6*hsc,0,GL_TAU);ctx.fill();}
+      ctx.globalAlpha=1;ctx.fillStyle=lit>.5?`rgb(${th.ink})`:th.store;ctx.beginPath();ctx.arc(x,y,(1.9+.7*lit)*hsc*ds,0,GL_TAU);ctx.fill();
+      if(isHi&&t>m.hiT0&&t<m.hiT0+1.2){const ph=glSeg(t,m.hiT0,m.hiT0+1.2);ctx.lineWidth=1.5;ctx.strokeStyle=`rgba(${th.ink},${.7*(1-ph)})`;ctx.beginPath();ctx.arc(x,y,3+14*glEo(ph),0,GL_TAU);ctx.stroke();}
+      return;}
+    const L=st.state?glLit(st,t,m,pay):0,s1=st.state,s0=ak<1?st.state0:s1;
+    if(L<1)dot(x,y,0,f*(1-L));
+    if(L>0){if(s0!==s1&&ak<1){dot(x,y,s0,f*L*(1-ak));dot(x,y,s1,f*L*ak);}else dot(x,y,s1,f*L);}});
   if(!mini)hubs();
   /* build 23: the hover wave. A front runs out from New York by angular distance over 1.2 s: a streak along each arc out of New York,
      and each hub brightens as the front passes it; it eases out over 0.4 s when the hover ends */
@@ -2317,6 +2362,8 @@ function glDraw(m,t,idleT){
     m.keepR.forEach(([x,y,w,h])=>{if(x>W||y>H||x+w<0||y+h<0)return;ctx.fillRect(x-1e4,y,w,h);core.push([x+4,y+3,w-8,h-6]);});
     ctx.shadowColor="transparent";core.forEach(r=>ctx.fillRect(r[0],r[1],r[2],r[3]));ctx.restore();}
 }
+/* how far a paying store has lit up in the intro (build 25: the shared ramp; build 26 staggers it) */
+const glLit=(st,t,m,pay)=>pay;
 /* a part of an arc, from u0 to u1, front side only (the hover wave's streak) */
 function glStrokeRange(pts,u0,u1,p){const n=pts.length-1,a=u0*n,b=u1*n,at=v=>{const i=Math.min(n-1,Math.floor(v)),f=v-i;return[pts[i][0]+(pts[i+1][0]-pts[i][0])*f,pts[i][1]+(pts[i+1][1]-pts[i][1])*f,pts[i][2]&&pts[i+1][2]];};
   let started=false;const step=v=>{const q=at(v);if(!q[2]){started=false;return;}if(!started){p.moveTo(q[0],q[1]);started=true;}else p.lineTo(q[0],q[1]);};
@@ -2398,10 +2445,11 @@ function glTips(m,tip){
     let i=xs.findIndex(v=>v[3]===m.hover);i=i<0?0:(i+(/Right|Down/.test(e.key)?1:-1)+xs.length)%xs.length;tipAt(xs[i][3],xs[i][0],xs[i][1]);};
   m.cv.onblur=()=>tipAt(-1);
 }
-const glAlt=M0=>M0?`A globe of the partner network: ${fmtN(M0.partners)} partners, ${fmtN(M0.referred)} referred stores, ${fmtN(M0.paying)} of them have paid. Hub positions are illustrative. Use the arrow keys to step through partner hubs.`:"The partner network globe; the snapshot is not loaded.";
-const glCap=M0=>`Hub positions are illustrative: partner countries are not recorded. One hub per partner, one dot per referred store; lit dots have paid. Arcs show the network growing out from New York, not who referred whom.${M0&&M0.extra?` ${fmtN(M0.extra)} hub${M0.extra===1?" is a store partner":"s are store partners"} not in the registry.`:""}`;
-function glNums(M0){const num=(v,l,to,tip)=>`<button type="button" class="gl-n" data-go="${to}" title="${esc(tip)}"><span class="gl-v num">${M0?fmtN(v):"-"}</span><span class="gl-l">${esc(l)}</span></button>`;
-  return`<div class="gl-ns">${num(M0&&M0.partners,"Partners","partners","Registry partners (Partners). Opens Partners.")}${num(M0&&M0.referred,"Referred stores","leads","Every partner-referred store in the snapshot, the Leads referred tile. Opens Leads.")}${num(M0&&M0.paying,"Referred stores that have paid","dashboard","Stores with lifetime revenue above zero, the Paying stores tile (all time). Opens Revenue.")}</div>`;}
+const glAlt=M0=>M0?`A globe of the partner network: ${fmtN(M0.partners)} partners, ${fmtN(M0.referred)} referred stores, ${fmtN(M0.paying)} of them have paid, ${fmtN(M0.active||0)} active (paid in the last three months). Hub positions are illustrative. Use the arrow keys to step through partner hubs.`:"The partner network globe; the snapshot is not loaded.";
+const glCap=M0=>`Hub positions are illustrative: partner countries are not recorded. One hub per partner, one dot per referred store; filled dots are active (paid in the last three months), rings have paid before. Arcs show the network growing out from New York, not who referred whom.${M0&&M0.extra?` ${fmtN(M0.extra)} hub${M0.extra===1?" is a store partner":"s are store partners"} not in the registry.`:""}`;
+function glNums(M0){const num=(v,l,to,tip,sub)=>`<button type="button" class="gl-n" data-go="${to}" title="${esc(tip)}"><span class="gl-v num">${M0?fmtN(v):"-"}</span><span class="gl-l">${esc(l)}</span>${sub?`<span class="gl-d">${sub}</span>`:""}</button>`;
+  return`<div class="gl-ns">${num(M0&&M0.partners,"Partners","partners","Registry partners (Partners). Opens Partners.")}${num(M0&&M0.referred,"Referred stores","leads","Every partner-referred store in the snapshot, the Leads referred tile. Opens Leads.")}${num(M0&&M0.paying,"Referred stores that have paid","dashboard","Stores with lifetime revenue above zero, the Paying stores tile (all time). Opens Revenue.")}${num(M0&&M0.active,"Active customers","active",M0?`Stores with collected revenue above zero in ${M0.actMonths.map(x=>MON[+x.slice(5)-1]).join(", ")}. Opens Revenue for those months.`:"","paid in the last three months"+(M0?`<br>${esc(glActSrcTxt(M0))}`:""))}</div>`;}
+function glNumsBind(el){if(!el)return;el.querySelectorAll(".gl-n").forEach(b=>b.onclick=()=>{glFullClose(false);if(b.dataset.go==="active")glOpenActive();else setSection(b.dataset.go,true);});}
 const glSub=M0=>{const asof=M0&&M0.asof?dShort(M0.asof):"";return`${M0?`Top ten partners bring ${Math.round(M0.top10*100)}% of lifetime revenue.`:""}${asof?` Data as of ${esc(asof)}.`:""}`;};
 /* ---- 1. the Dashboard backdrop (build 22). The globe sits behind the header, faint, anchored top right and cropped by the page edge
    (about two thirds of the sphere shows), masked out towards the bottom and the left. Decoration only: aria-hidden, no pointer events.
@@ -2482,7 +2530,7 @@ window.addEventListener("resize",()=>{const want=glBdWant();if(!!GL.hero!==want)
 function glBdHot(on){
   const m=GL.hero,box=$("gl-bd"),tip=$("gl-bd-tip");if(!box)return;
   box.classList.toggle("hot",!!on&&!!m);
-  if(tip){if(on&&m){const M0=GL.model;tip.innerHTML=`<b>${fmtN(M0.partners)} partners · ${fmtN(M0.referred)} referred stores · ${fmtN(M0.paying)} have paid</b><span>Click to open the network</span>`;tip.hidden=false;}else tip.hidden=true;}
+  if(tip){if(on&&m){const M0=GL.model;tip.innerHTML=`<b>${fmtN(M0.partners)} partners · ${fmtN(M0.referred)} referred stores · ${fmtN(M0.paying)} have paid · ${fmtN(M0.active)} active</b><span>Click to open the network${M0.actSrc==='snapshot'?' · Active: Stripe only':''}</span>`;tip.hidden=false;}else tip.hidden=true;}
   if(!m)return;clearTimeout(m.wt);
   if(on&&!m.still&&!glRM()){const go=()=>{if(!m.on)return;m.wave={t0:m.el};glKick(m);m.wt=setTimeout(go,3600);};if(!m.hot)go();m.hot=true;}
   else{m.hot=false;if(m.wave&&m.wave.end==null){m.wave.end=m.el;glKick(m);}}
@@ -2509,7 +2557,7 @@ function glFullOpen(o){
     <div class="gl-box gl-ov-box" id="gl-full-box"><canvas id="gl-full-cv" role="img" aria-label="${esc(glAlt(M0))}"></canvas>${glMarkHTML("gl-full-mk","gl-mk-big")}<div class="gl-tip" id="gl-full-tip" role="tooltip" hidden></div></div>
     <div class="gl-ov-foot">${glNums(M0)}<div class="gl-cap">${glCap(M0)}</div></div></div>`;
   document.body.appendChild(el);GLF.el=el;
-  el.querySelectorAll(".gl-n").forEach(b=>b.onclick=()=>{glFullClose(false);setSection(b.dataset.go,true);});
+  glNumsBind(el);
   $("gl-full-x").onclick=()=>glFullClose(true);
   /* opened from the backdrop's mark: the dialog grows out of the mark's position (a quick scale and fade, none under reduced motion) */
   if(o&&o.from&&!glRM()){const r=o.from.getBoundingClientRect();el.style.transformOrigin=`${Math.round(r.left+r.width/2)}px ${Math.round(r.top+r.height/2)}px`;el.classList.add("grow");}
@@ -2595,7 +2643,7 @@ function glEggsReady(){
 }
 window.addEventListener("hashchange",()=>{if(String(location.hash)==="#globe"&&GL.ready&&VP.p!=="finance")glFullOpen();});
 document.addEventListener("visibilitychange",()=>{GL.vis=!document.hidden;GL.mounts.forEach(m=>{glMarkSync(m);if(GL.vis)glKick(m);});});
-if(GL_TEST)window.__glTest={GL,GLF,GLK,GLT,glModel,glEarth,glDraw,glFullOpen,glTakeover,glToastCheck,GL_SEEN,glViewL,glXf,GL_NY};
+if(GL_TEST)window.__glTest={rvState:()=>({from:RVS.from,to:RVS.to,open:!!$("rv-ov")&&!$("rv-ov").hidden}),glActiveCount,flIndex:()=>flIndex(),GL,GLF,GLK,GLT,glModel,glEarth,glDraw,glFullOpen,glTakeover,glToastCheck,GL_SEEN,glViewL,glXf,GL_NY};
 
 function renderOverview(){
   renderTitle();renderOvLeads();
@@ -7140,7 +7188,7 @@ async function finlLoad(db){
     FINL={source:d.source||{},merch,payout_adjustments:d.payout_adjustments||null,generated:d.generated};FINL_ST="ready";finlApply();
   }catch(e){fail();}
 }
-function finlApply(){FLX=null;RVX=null;if(RVhost)rvRender();if(VP.p==="finance"&&ST.sec==="finance")renderFinance();}
+function finlApply(){FLX=null;RVX=null;try{glActiveRefresh();}catch(e){}if(RVhost)rvRender();if(VP.p==="finance"&&ST.sec==="finance")renderFinance();}
 function flIndex(){
   if(FLX!==null)return FLX;const F=FINL&&Array.isArray(FINL.merch)?FINL:null;if(!F){FLX=false;return FLX;}
   const cf={},id={},hs={};F.merch.forEach(m=>{[m.cf,m.cf2].forEach(c=>{c=String(c||"").trim();if(c&&!cf[c])cf[c]=m;});const k=String(m.id||"");if(k&&!id[k])id[k]=m;(m.leads||[]).forEach(l=>{l=String(l);if(l&&!id[l])id[l]=m;});(m.hs||[]).forEach(x=>{x=String(x);if(x&&!hs[x])hs[x]=m;});
