@@ -2204,8 +2204,8 @@ function glModel(){
     h.stores.forEach((si,j)=>{const a=j*2.39996+a0,rad=(.95+.42*Math.sqrt(j+.5))*GL_D2R,ca=Math.cos(a)*rad,sa=Math.sin(a)*rad;
       const v=[h.p[0]+tb[0][0]*ca+tb[1][0]*sa,h.p[1]+tb[0][1]*ca+tb[1][1]*sa,h.p[2]+tb[0][2]*ca+tb[1][2]*sa],l=Math.hypot(v[0],v[1],v[2]);
       const st=S[si];st.p=[v[0]/l,v[1]/l,v[2]/l];st.born=h.land+.25+Math.min(.8,j*.03);st.rank=glHash(h.id+":"+j,19);});});
-  /* build 23/26: births are spread (at most one new dot a frame at the backdrop's 1.73x intro speed) and each dot travels out from its hub
-     and fades in over 0.12 s of intro time, so no frame changes more than a handful of dots */
+  /* build 23/26: births are spread (at most one new dot a frame at the backdrop's 1.73x intro speed) and each dot fades in where it sits
+     over 0.5 s of intro time (hubs over 0.6 s), so no frame changes more than a handful of dots by much */
   {let prev=-1;S.filter(s=>s.p).sort((a,b)=>a.born-b.born).forEach(s=>{s.born=Math.max(s.born,prev+GL_BIRTH);prev=s.born;});}
   /* the three numbers and the concentration line, the same rules as the Overview tiles (ovCompute, all time, all partners) */
   const V=ovCompute("alltime","all");
@@ -2306,10 +2306,10 @@ function glDraw(m,t,idleT){
     if(u<1)heads.push(hd);});
   /* hubs (the mini globe draws them before its stores, small) */
   const hubs=()=>{m.hubXY=[];
-    M0.order.forEach((h,k)=>{if(t<h.land&&!mini)return;const q=proj(h.p);if(!q[2]||faint&&(q[0]<-20||q[0]>W+20||q[1]<-20||q[1]>H+20))return;const pop=mini?1:glEob(glSeg(t,h.land,h.land+.3),1.7),r=mini?Math.max(.9,8*Math.sqrt(h.share)):faint?(1.5+6*Math.sqrt(h.share))*pop:Math.max(0,(2.2*sc+34*Math.sqrt(h.share)*hsc)*pop);
-      if(faint&&M0.top5.has(h)){ctx.globalAlpha=.22;ctx.fillStyle=`rgb(${th.ink})`;ctx.beginPath();ctx.arc(q[0],q[1],r*2.6+2,0,GL_TAU);ctx.fill();}
-      if(h.share>0&&!mini&&!faint){ctx.globalAlpha=th.ga;ctx.fillStyle=th.glow+"1)";ctx.beginPath();ctx.arc(q[0],q[1],r*2.1+3,0,GL_TAU);ctx.fill();}
-      ctx.globalAlpha=mini?(m.hiHub&&m.hiHub.has(h)?1:.55):.45+.55*Math.min(1,(h.act||0)/2);ctx.fillStyle=`rgb(${th.ink})`;ctx.beginPath();ctx.arc(q[0],q[1],Math.max(mini?.9:1.6,r),0,GL_TAU);ctx.fill();
+    M0.order.forEach((h,k)=>{if(t<h.land&&!mini)return;const q=proj(h.p);if(!q[2]||faint&&(q[0]<-20||q[0]>W+20||q[1]<-20||q[1]>H+20))return;const pop=1,hin=mini?1:glC01((t-h.land)/.6),r=mini?Math.max(.9,8*Math.sqrt(h.share)):faint?(1.5+6*Math.sqrt(h.share))*pop:Math.max(0,(2.2*sc+34*Math.sqrt(h.share)*hsc)*pop);
+      if(faint&&M0.top5.has(h)){ctx.globalAlpha=.22*hin;ctx.fillStyle=`rgb(${th.ink})`;ctx.beginPath();ctx.arc(q[0],q[1],r*2.6+2,0,GL_TAU);ctx.fill();}
+      if(h.share>0&&!mini&&!faint){ctx.globalAlpha=th.ga*hin;ctx.fillStyle=th.glow+"1)";ctx.beginPath();ctx.arc(q[0],q[1],r*2.1+3,0,GL_TAU);ctx.fill();}
+      ctx.globalAlpha=hin*(mini?(m.hiHub&&m.hiHub.has(h)?1:.55):.45+.55*Math.min(1,(h.act||0)/2));ctx.fillStyle=`rgb(${th.ink})`;ctx.beginPath();ctx.arc(q[0],q[1],Math.max(mini?.9:1.6,r),0,GL_TAU);ctx.fill();
       if(m.hover===k){ctx.globalAlpha=1;ctx.lineWidth=2;ctx.strokeStyle=`rgb(${th.ink})`;ctx.beginPath();ctx.arc(q[0],q[1],Math.max(1.6,r)+5,0,GL_TAU);ctx.stroke();}
       m.hubXY.push([q[0],q[1],Math.max(6,r+4),k]);});};
   if(mini)hubs();
@@ -2323,8 +2323,8 @@ function glDraw(m,t,idleT){
     else if(s===1){ctx.globalAlpha=.9*a;ctx.lineWidth=faint?1:1.2;ctx.strokeStyle=`rgb(${th.ink})`;ctx.beginPath();ctx.arc(x,y,2.3*hsc,0,GL_TAU);ctx.stroke();}
     else{ctx.globalAlpha=a;ctx.fillStyle=th.store;ctx.beginPath();ctx.arc(x,y,1.9*hsc,0,GL_TAU);ctx.fill();}};
   M0.S.forEach((st,si)=>{if(!st.p)return;const isHi=hi&&hi.has(si);if(mini&&!isHi&&!(m.hiHub&&m.hiHub.has(st.hub)))return;
-    const f=mini?1:glEo(glSeg(t,st.born,st.born+GL_BMOVE));if(f<=0)return;if(!st.pay&&!st.act&&st.rank>budget&&!isHi)return;
-    const q=proj(st.p);if(!q[2])return;const hq=proj(st.hub.p),x=hq[0]+(q[0]-hq[0])*f,y=hq[1]+(q[1]-hq[1])*f;
+    const f=mini?1:glSeg(t,st.born,st.born+.5);if(f<=0)return;if(!st.pay&&!st.act&&st.rank>budget&&!isHi)return;
+    const q=proj(st.p);if(!q[2])return;const x=q[0],y=q[1];
     if(mini){const lit=isHi?glEo(glSeg(t,m.hiT0,m.hiT0+1)):st.pay?1:0,ds=isHi?1.6:1;
       if(lit>0){ctx.globalAlpha=(th.dark?.3:.55)*lit;ctx.fillStyle=th.glow+"1)";ctx.beginPath();ctx.arc(x,y,isHi?7:6*hsc,0,GL_TAU);ctx.fill();}
       ctx.globalAlpha=1;ctx.fillStyle=lit>.5?`rgb(${th.ink})`:th.store;ctx.beginPath();ctx.arc(x,y,(1.9+.7*lit)*hsc*ds,0,GL_TAU);ctx.fill();
@@ -2363,8 +2363,8 @@ function glDraw(m,t,idleT){
     m.keepR.forEach(([x,y,w,h])=>{if(x>W||y>H||x+w<0||y+h<0)return;ctx.fillRect(x-1e4,y,w,h);core.push([x+8,y+6,w-16,h-12]);});
     ctx.shadowColor="transparent";core.forEach(r=>ctx.fillRect(r[0],r[1],r[2],r[3]));ctx.restore();}
 }
-/* how far a paying store has lit up in the intro (build 25: the shared ramp; build 26 staggers it) */
-const glLit=(st,t,m,pay)=>pay;
+/* build 26: each paying dot lights over 0.6 s of intro time, the starts spread over 0.8 s, so no frame changes many dots at once */
+const glLit=(st,t,m,pay)=>glEio(glSeg(t,m.intro-1.4+st.rank*.8,m.intro-.8+st.rank*.8));
 /* a part of an arc, from u0 to u1, front side only (the hover wave's streak) */
 function glStrokeRange(pts,u0,u1,p){const n=pts.length-1,a=u0*n,b=u1*n,at=v=>{const i=Math.min(n-1,Math.floor(v)),f=v-i;return[pts[i][0]+(pts[i+1][0]-pts[i][0])*f,pts[i][1]+(pts[i+1][1]-pts[i][1])*f,pts[i][2]&&pts[i+1][2]];};
   let started=false;const step=v=>{const q=at(v);if(!q[2]){started=false;return;}if(!started){p.moveTo(q[0],q[1]);started=true;}else p.lineTo(q[0],q[1]);};
